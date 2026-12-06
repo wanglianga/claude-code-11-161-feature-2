@@ -109,11 +109,15 @@ def test_seed_and_role_enforcement():
 
 def test_seed_funds_each_8000_meal():
     funds = fund_balances()
-    assert len(funds) == 2
-    for f in funds.values():
+    # 项目1：A、B 各 80 元餐食；项目2：基金 C 180 元场地（合作机构样例）
+    assert len(funds) == 3
+    for fid in (1, 2):
+        f = funds[fid]
         assert f["original_amount_cents"] == 8000
         assert f["usable_cents"] == 8000
         assert f["purpose_codes"] == ["meal"]
+    assert funds[3]["original_amount_cents"] == 18000
+    assert funds[3]["purpose_codes"] == ["venue"]
     assert_conservation()
 
 
@@ -232,7 +236,7 @@ def test_commitment_arrival_fund_separation_and_mismatch():
     cid = r.json()["id"]
     # 承诺阶段不形成基金/余额
     before = len(client.get("/api/finance/funds", headers=h(FINANCE)).json())
-    assert before == 2
+    assert before == 3
     # 金额不符的到账 -> 核实拒绝，不入余额
     r = client.post("/api/donor/arrivals", headers=h(DONOR_A), json={
         "commitment_id": cid, "external_ref": "ARR-BAD-1",
@@ -241,7 +245,7 @@ def test_commitment_arrival_fund_separation_and_mismatch():
     nid = r.json()["id"]
     r = client.post(f"/api/finance/arrivals/{nid}/verify", headers=h(FINANCE))
     assert r.status_code == 422 and "金额不符" in r.json()["detail"]
-    assert len(client.get("/api/finance/funds", headers=h(FINANCE)).json()) == 2
+    assert len(client.get("/api/finance/funds", headers=h(FINANCE)).json()) == 3
     # 币种不符
     r = client.post("/api/donor/arrivals", headers=h(DONOR_A), json={
         "commitment_id": cid, "external_ref": "ARR-BAD-2",
@@ -257,9 +261,9 @@ def test_commitment_arrival_fund_separation_and_mismatch():
         "arrived_at": "2026-02-01"})
     nid3 = r.json()["id"]
     r = client.post(f"/api/finance/arrivals/{nid3}/verify", headers=h(FINANCE))
-    assert r.status_code == 200 and r.json()["fund_id"] == 3
+    assert r.status_code == 200 and r.json()["fund_id"] == 4
     funds = client.get("/api/finance/funds", headers=h(FINANCE)).json()
-    assert len(funds) == 3 and funds[-1]["usable_cents"] == 5000
+    assert len(funds) == 4 and funds[-1]["usable_cents"] == 5000
     assert_conservation()
 
 
@@ -273,8 +277,8 @@ def test_duplicate_arrival_counts_once():
     second = client.post("/api/donor/arrivals", headers=h(DONOR_A), json=payload).json()
     assert first["id"] == second["id"] and second["duplicated"] is True
     client.post(f"/api/finance/arrivals/{first['id']}/verify", headers=h(FINANCE))
-    # 只有种子 2 只 + 本只 1 只 = 3，没有第 4 只
-    assert len(client.get("/api/finance/funds", headers=h(FINANCE)).json()) == 3
+    # 种子 3 只 + 本只 1 只 = 4，没有第 5 只
+    assert len(client.get("/api/finance/funds", headers=h(FINANCE)).json()) == 4
     assert_conservation()
 
 
@@ -488,7 +492,7 @@ def test_totals_conservation_under_mixed_flow():
     rep = client.get("/api/finance/conservation", headers=h(FINANCE)).json()
     t = rep["totals"]
     assert (t["usable_cents"] + t["frozen_cents"] + t["reserved_cents"]
-            + t["paid_cents"]) == t["original_amount_cents"] == 16000
+            + t["paid_cents"]) == t["original_amount_cents"] == 34000
     assert t["reserved_cents"] == 10000
     # 失败释放
     client.post("/api/bank/records", headers=h(BANK), json={
@@ -497,5 +501,5 @@ def test_totals_conservation_under_mixed_flow():
     client.post("/api/finance/payments/poll", headers=h(FINANCE),
                 json={"payment_no": p1["payment_no"]})
     rep = client.get("/api/finance/conservation", headers=h(FINANCE)).json()
-    assert rep["totals"]["usable_cents"] == 16000
+    assert rep["totals"]["usable_cents"] == 34000
     assert rep["all_balanced"] is True

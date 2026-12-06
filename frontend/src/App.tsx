@@ -5,10 +5,14 @@ import OwnerPage from './pages/OwnerPage'
 import ReviewerPage from './pages/ReviewerPage'
 import FinancePage from './pages/FinancePage'
 import BankPage from './pages/BankPage'
+import SupervisorPage from './pages/SupervisorPage'
+import PartnerPage from './pages/PartnerPage'
+import VerifierPage from './pages/VerifierPage'
 
 const ROLE_HOME: Record<string, string> = {
   donor: '捐赠人端', project_owner: '项目方端', reviewer: '审核人端',
   finance: '财务端', bank_operator: '模拟银行端', admin: '管理端',
+  supervisor: '主管端', partner: '合作机构端', verifier: '核销员端',
 }
 
 export default function App() {
@@ -69,6 +73,9 @@ export default function App() {
         {me.role === 'reviewer' && <ReviewerPage />}
         {me.role === 'finance' && <FinancePage />}
         {me.role === 'bank_operator' && <BankPage />}
+        {me.role === 'supervisor' && <SupervisorPage />}
+        {me.role === 'partner' && <PartnerPage />}
+        {me.role === 'verifier' && <VerifierPage />}
         {me.role === 'admin' && <FinancePage adminMode />}
         <footer className="foot">
           状态仅作演练：{Object.entries(STATUS_LABEL).slice(0, 4).map(([k, v]) =>

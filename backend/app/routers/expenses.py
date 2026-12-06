@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import current_user, require_roles
 from ..models import Expense, FundShare, Payment, User
+from ..models import PURPOSES
 from ..schemas import ExpenseIn, ExpenseOut, ReviewIn
 from ..services import write_log
 
@@ -20,7 +21,7 @@ router = APIRouter(prefix="/api/expenses", tags=["expenses"])
 def submit_expense(body: ExpenseIn, db: Session = Depends(get_db),
                    user: User = Depends(current_user)):
     require_roles(user, ("project_owner",))
-    if body.purpose_code not in ("meal", "transport", "medicine", "tuition"):
+    if body.purpose_code not in PURPOSES:
         raise HTTPException(422, "用途代码非法")
     expense = Expense(
         project_id=body.project_id,

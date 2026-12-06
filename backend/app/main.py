@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from .deps import current_user
 from .models import AuditLog, User
-from .routers import auth, bank, donors, expenses, finance
+from .routers import auth, bank, donors, expenses, finance, partner
 from .seed import ensure_seeded, reset_database
 
 
@@ -45,6 +45,7 @@ app.include_router(donors.router)
 app.include_router(expenses.router)
 app.include_router(finance.router)
 app.include_router(bank.router)
+app.include_router(partner.router)
 
 
 @app.get("/api/health")

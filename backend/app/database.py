@@ -10,7 +10,8 @@ DATABASE_URL = f"sqlite:///{DB_PATH}"
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False},
+    # timeout：并发写时等待 SQLite 写锁释放，配合原子条件更新保证额度守卫
+    connect_args={"check_same_thread": False, "timeout": 30},
     future=True,
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)

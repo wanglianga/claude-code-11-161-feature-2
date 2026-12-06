@@ -181,7 +181,8 @@ class PayIn(BaseModel):
 class PaymentOut(BaseModel):
     id: int
     payment_no: str
-    expense_id: int
+    kind: str = "expense"
+    expense_id: int | None
     amount_cents: int
     currency: str
     payee: str
@@ -192,7 +193,7 @@ class PaymentOut(BaseModel):
 
 class ShareOut(BaseModel):
     id: int
-    expense_id: int
+    expense_id: int | None
     payment_id: int
     fund_id: int
     amount_cents: int
@@ -257,6 +258,172 @@ class ConservationReport(BaseModel):
     funds: list[FundConservation]
     totals: dict[str, int]
     blockers: list[str]
+
+
+# ---------- 合作机构预拨与核销 ----------
+class AgreementIn(BaseModel):
+    project_id: int
+    partner_id: int
+    purpose_code: str
+    approved_total_cents: int = Field(gt=0)
+    unverified_limit_cents: int = Field(gt=0)
+    activity_start: dt.date
+    activity_end: dt.date
+
+    @field_validator("activity_end")
+    @classmethod
+    def _check_period(cls, v, info):
+        start = info.data.get("activity_start")
+        if start and v < start:
+            raise ValueError("活动截止日不得早于起始日")
+        return v
+
+
+class AgreementOut(BaseModel):
+    id: int
+    project_id: int
+    partner_id: int
+    supervisor_id: int
+    purpose_code: str
+    approved_total_cents: int
+    unverified_limit_cents: int
+    activity_start: dt.date
+    activity_end: dt.date
+    replenishment: str
+    status: str
+    advanced_cents: int
+    inflight_cents: int
+    verified_cents: int
+    returned_cents: int
+    terminate_responsible: str
+    terminate_deadline: str
+
+
+class PlanIn(BaseModel):
+    purpose_code: str | None = None   # 缺省取协议用途
+    planned_date: dt.date
+    amount_cents: int = Field(gt=0)
+    note: str = ""
+
+
+class PlanOut(BaseModel):
+    id: int
+    agreement_id: int
+    purpose_code: str
+    planned_date: dt.date
+    amount_cents: int
+    note: str
+    status: str
+
+
+class AdvanceIn(BaseModel):
+    amount_cents: int | None = Field(default=None, gt=0)  # 缺省=定额补足建议额
+    sim_outcome: str = "unknown"   # success / failed / unknown
+
+
+class AdvanceOut(BaseModel):
+    id: int
+    agreement_id: int
+    payment_id: int
+    amount_cents: int
+    payment_no: str
+    payment_status: str
+    poll_count: int
+    created_at: dt.datetime
+
+
+class VoucherIn(BaseModel):
+    voucher_no: str
+    issuer: str
+    total_amount_cents: int = Field(gt=0)
+    issued_date: dt.date
+    note: str = ""
+
+
+class VoucherOut(BaseModel):
+    id: int
+    voucher_no: str
+    issuer: str
+    total_amount_cents: int
+    used_cents: int
+    available_cents: int
+    issued_date: dt.date
+    note: str
+
+
+class VoucherAppIn(BaseModel):
+    voucher_no: str
+    amount_cents: int = Field(gt=0)
+
+
+class VoucherAppOut(BaseModel):
+    id: int
+    voucher_id: int
+    voucher_no: str
+    issuer: str
+    expense_id: int
+    amount_cents: int
+    status: str
+
+
+class PartnerExpenseIn(BaseModel):
+    agreement_id: int
+    purpose_code: str
+    amount_cents: int = Field(gt=0)
+    spent_date: dt.date
+    payee: str
+    note: str = ""
+    plan_id: int | None = None
+    replaces_id: int | None = None          # 换合格支出：替代的被退回费用
+    voucher_apps: list[VoucherAppIn] = []   # 可由多张凭证支持；不足额则保实支待核
+
+
+class SupplementIn(BaseModel):
+    voucher_apps: list[VoucherAppIn]
+
+
+class PartnerExpenseOut(BaseModel):
+    id: int
+    agreement_id: int
+    plan_id: int | None
+    purpose_code: str
+    amount_cents: int
+    spent_date: dt.date
+    payee: str
+    note: str
+    status: str
+    review_note: str
+    verifier_id: int | None
+    replaces_id: int | None
+    covered_cents: int          # 凭证已覆盖（applied 占用）
+    created_at: dt.datetime
+
+
+class VerifyNoteIn(BaseModel):
+    note: str = ""
+
+
+class ReturnDeclareIn(BaseModel):
+    agreement_id: int
+    amount_cents: int = Field(gt=0)
+    external_ref: str
+    settles_expense_id: int | None = None   # 退回款项结清的被退回费用
+
+
+class PartnerReturnOut(BaseModel):
+    id: int
+    agreement_id: int
+    amount_cents: int
+    external_ref: str
+    status: str
+    fail_reason: str
+    settles_expense_id: int | None
+    created_at: dt.datetime
+
+
+class TerminateIn(BaseModel):
+    responsible: str = ""   # 未核销责任人
+    deadline: str = ""      # 截止说明
 
 
 AllocationPreviewOut.model_rebuild()

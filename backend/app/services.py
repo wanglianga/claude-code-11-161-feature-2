@@ -17,8 +17,8 @@ from sqlalchemy.orm import Session
 
 from . import models
 from .models import (
-    ArrivalNotice, AuditLog, Commitment, Expense, Fund, FundShare, Payment,
-    Project, Refund, SimBankRecord, User,
+    Advance, ArrivalNotice, AuditLog, Commitment, Expense, Fund, FundShare,
+    PartnerAgreement, Payment, Project, Refund, SimBankRecord, User,
 )
 
 FUND_INVARIANT = "original_amount = usable + frozen + reserved + paid"
@@ -294,7 +294,16 @@ def poll_payment(db: Session, payment_no: str, actor: User,
         payment.status = "failed"
         payment.fail_reason = (bank.note if bank and bank.note else "银行端明确失败")
 
-    _refresh_expense_status(db, payment.expense_id)
+    # 预拨付款钩子：同步协议计数器（成功=真实转出计入已拨；失败=在途释放不占额度）
+    advance = db.scalar(select(Advance).where(Advance.payment_id == payment.id))
+    if advance is not None:
+        agreement = db.get(PartnerAgreement, advance.agreement_id)
+        agreement.inflight_cents -= payment.amount_cents
+        if outcome == "success":
+            agreement.advanced_cents += payment.amount_cents
+
+    if payment.expense_id is not None:
+        _refresh_expense_status(db, payment.expense_id)
     write_log(db, actor.id, "payment_poll", {
         "payment_no": payment_no, "outcome": outcome,
         "share_count": len(shares),
@@ -321,6 +330,10 @@ def _refresh_expense_status(db: Session, expense_id: int) -> None:
 def apply_refund(db: Session, payment: Payment, amount_cents: int,
                  reason: str, actor: User) -> Refund:
     """真实退回：严格按原付款归属逐份恢复，单份累计不超过原份额。"""
+    if payment.kind != "expense":
+        raise BizError(
+            "预拨付款不走费用退回：须由合作方声明退款、财务凭真实到账确认，"
+            "并追原预拨资金来源还原（否则协议计数器与基金层会对不上）")
     if payment.status != "success":
         raise BizError("仅成功付款可办理真实退回")
     shares = list(db.scalars(

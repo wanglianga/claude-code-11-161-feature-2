@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import {
-  AllocationPreview, api, ConservationReport, Expense, Fund, Payment,
-  PURPOSE_LABEL, STATUS_LABEL, yuan, useRefresh,
+  Advance, Agreement, AgreementDetail, AllocationPreview, api, ConservationReport,
+  Expense, Fund, PartnerReturn, Payment, PURPOSE_LABEL, Reconciliation,
+  STATUS_LABEL, yuan, useRefresh,
 } from '../api'
 import { Badge, Card, ErrorLine, Field, Table } from '../components/ui'
 
@@ -10,7 +11,8 @@ export default function FinancePage({ adminMode = false }: { adminMode?: boolean
   const [tab, setTab] = useState('verify')
   const tabs = [
     ['verify', '到账核实'], ['funds', '基金与承接'], ['pay', '付款与查询'],
-    ['refund', '真实退回'], ['conservation', '守恒与结项'], ...(adminMode ? [['audit', '审计日志']] : []),
+    ['partner', '合作预拨与退回'], ['refund', '真实退回'], ['conservation', '守恒与结项'],
+    ...(adminMode ? [['audit', '审计日志']] : []),
   ] as const
 
   return (
@@ -23,6 +25,7 @@ export default function FinancePage({ adminMode = false }: { adminMode?: boolean
       {tab === 'verify' && <VerifyTab tick={tick} refresh={refresh} />}
       {tab === 'funds' && <FundsTab tick={tick} />}
       {tab === 'pay' && <PayTab tick={tick} refresh={refresh} />}
+      {tab === 'partner' && <PartnerAdvanceTab tick={tick} refresh={refresh} />}
       {tab === 'refund' && <RefundTab tick={tick} refresh={refresh} />}
       {tab === 'conservation' && <ConservationTab tick={tick} refresh={refresh} />}
       {tab === 'audit' && <AuditTab tick={tick} />}
@@ -251,7 +254,8 @@ function PayTab({ refresh }: { tick: number; refresh: () => void }) {
         <Table
           columns={[
             { key: 'payment_no', label: '付款号' },
-            { key: 'expense_id', label: '支出#' },
+            { key: 'expense_id', label: '支出#', render: (r) => r.kind === 'advance'
+              ? <Badge tone="warn">合作预拨</Badge> : String(r.expense_id ?? '—') },
             { key: 'amount_cents', label: '金额', render: (r) => yuan(r.amount_cents) },
             { key: 'status', label: '状态', render: (r) => <Badge tone={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'bad' : 'warn'}>{STATUS_LABEL[r.status] ?? r.status}</Badge> },
             { key: 'poll_count', label: '查询次数' },
@@ -323,8 +327,8 @@ function RefundTab({ refresh }: { tick: number; refresh: () => void }) {
         <div className="form-grid">
           <Field label="原付款号">
             <select value={form.payment_no} onChange={(e) => setForm({ ...form, payment_no: e.target.value })}>
-              <option value="">— 选择成功付款 —</option>
-              {payments.filter((p) => p.status === 'success')
+              <option value="">— 选择成功付款（预拨付款请走「合作预拨与退回」） —</option>
+              {payments.filter((p) => p.status === 'success' && p.kind !== 'advance')
                 .map((p) => <option key={p.id} value={p.payment_no}>{p.payment_no}（{yuan(p.amount_cents)}）</option>)}
             </select>
           </Field>
@@ -431,6 +435,196 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: 'ok
     <div className="stat-box">
       <div className="stat-title">{label}</div>
       <div className={`stat-num ${tone === 'ok' ? 'ok-text' : tone === 'warn' ? 'warn-text' : ''}`}>{value}</div>
+    </div>
+  )
+}
+
+/* ----------------------------------------------------------- 合作预拨与退回 */
+function PartnerAdvanceTab({ tick, refresh }: { tick: number; refresh: () => void }) {
+  const [agreements, setAgreements] = useState<Agreement[]>([])
+  const [selected, setSelected] = useState<number | null>(null)
+  const [detail, setDetail] = useState<AgreementDetail | null>(null)
+  const [advances, setAdvances] = useState<Advance[]>([])
+  const [returns, setReturns] = useState<PartnerReturn[]>([])
+  const [rec, setRec] = useState<Reconciliation | null>(null)
+  const [outcome, setOutcome] = useState('unknown')
+  const [amountYuan, setAmountYuan] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.get<Agreement[]>('/api/partner/agreements').then((rows) => {
+      setAgreements(rows)
+      if (rows.length && selected == null) setSelected(rows[0].id)
+    }).catch((e) => setErr(e.message))
+    api.get<PartnerReturn[]>('/api/partner/returns').then(setReturns).catch(() => undefined)
+  }, [tick])
+
+  useEffect(() => {
+    if (selected == null) return
+    api.get<AgreementDetail>(`/api/partner/agreements/${selected}`).then(setDetail).catch((e) => setErr(e.message))
+    api.get<Advance[]>(`/api/partner/agreements/${selected}/advances`).then(setAdvances).catch(() => undefined)
+    api.get<Reconciliation>(`/api/partner/agreements/${selected}/reconciliation`).then(setRec).catch(() => undefined)
+  }, [selected, tick])
+
+  async function disburse() {
+    setErr(null); setMsg(null)
+    try {
+      const body: any = { sim_outcome: outcome }
+      if (amountYuan) body.amount_cents = Math.round(parseFloat(amountYuan) * 100)
+      const a = await api.post<Advance>(`/api/partner/agreements/${selected}/advances`, body)
+      setMsg(`预拨指令 ${a.payment_no} 已发出（基金真实转出 ${yuan(a.amount_cents)}）；请在下方凭原付款号查询结果`)
+      refresh()
+    } catch (e: any) { setErr(e.message) }
+  }
+
+  async function poll(paymentNo: string, force?: string) {
+    setErr(null); setMsg(null)
+    try {
+      const p = await api.post<Payment>('/api/finance/payments/poll',
+        { payment_no: paymentNo, outcome: force ?? null })
+      setMsg(`预拨 ${p.payment_no} 当前状态：${STATUS_LABEL[p.status] ?? p.status}`)
+      refresh()
+    } catch (e: any) { setErr(e.message) }
+  }
+
+  async function confirmReturn(id: number) {
+    setErr(null); setMsg(null)
+    try {
+      await api.post(`/api/partner/returns/${id}/confirm`)
+      setMsg('退款已确认：按原预拨资金来源逐份还原基金份额')
+      refresh()
+    } catch (e: any) { setErr(e.message) }
+  }
+
+  if (agreements.length === 0) return <Card title="合作预拨"><p className="empty">暂无预拨协议，待主管批准</p></Card>
+  const p = detail?.position
+
+  return (
+    <div className="page-grid">
+      <div className="tabs">
+        {agreements.map((a) => (
+          <button key={a.id} className={`tab ${selected === a.id ? 'active' : ''}`}
+            onClick={() => setSelected(a.id)}>
+            协议#{a.id} {PURPOSE_LABEL[a.purpose_code]}（{STATUS_LABEL[a.status] ?? a.status}）
+          </button>
+        ))}
+      </div>
+      {detail && p && (
+        <Card title={`协议 #${detail.agreement.id} 头寸（定额补足法：核销后补到未核销上限 ${yuan(p.unverified_limit_cents)}，受剩余已批准 ${yuan(p.remaining_approved_cents)} 约束）`}>
+          <div className="stat-row">
+            <Stat label="已拨（真实转出）" value={yuan(p.advanced_cents)} />
+            <Stat label="已实支" value={yuan(p.spent_cents)} />
+            <Stat label="已核销" value={yuan(p.verified_cents)} tone="ok" />
+            <Stat label="伙伴闲置" value={yuan(p.idle_cents)} tone="warn" />
+            <Stat label="未核销敞口（非损失）" value={yuan(p.unverified_cents)} tone="warn" />
+            <Stat label="建议拨付" value={yuan(p.quote_cents)} />
+          </div>
+          <div className="ledger">
+            <span>已退回 {yuan(p.returned_cents)}</span>
+            <span>在途指令 {yuan(p.inflight_cents)}</span>
+            <span>实支待核 {yuan(p.pending_verify_cents)}</span>
+            <span>被退回待结清 {yuan(p.returned_open_cents)}</span>
+          </div>
+        </Card>
+      )}
+
+      <Card title="拨付预拨金（基金真实转出；核销只解释用途，不会再扣一次基金）">
+        <div className="form-grid">
+          <Field label="拨付金额（元，留空=定额补足建议额）">
+            <input value={amountYuan} placeholder={p ? String(p.quote_cents / 100) : ''}
+              onChange={(e) => setAmountYuan(e.target.value)} />
+          </Field>
+          <Field label="模拟银行预置结果">
+            <select value={outcome} onChange={(e) => setOutcome(e.target.value)}>
+              <option value="unknown">暂未知（占用额度，等查询）</option>
+              <option value="success">确认成功</option>
+              <option value="failed">明确失败（释放额度）</option>
+            </select>
+          </Field>
+        </div>
+        {detail && (
+          <div className="banner warn">
+            合格基金承接预览：
+            {detail.fund_preview.map((f) => (
+              <span key={f.fund_id} style={{ marginRight: 12 }}>
+                基金#{f.fund_id}（可用 {yuan(f.usable_cents)}）
+                {f.eligible ? ' ✓合格' : ` ✗${f.ineligible_reason}`}
+              </span>
+            ))}
+          </div>
+        )}
+        <button className="btn primary" disabled={!p || p.quote_cents <= 0 && !amountYuan}
+          onClick={disburse}>锁齐份额并发出预拨指令</button>
+        {msg && <div className="ok-line">{msg}</div>}
+        <ErrorLine message={err} />
+      </Card>
+
+      <Card title="预拨指令（未知继续占额度、凭原号查询，不得当失败再拨）">
+        <Table
+          columns={[
+            { key: 'payment_no', label: '付款号' },
+            { key: 'amount_cents', label: '金额', render: (r) => yuan(r.amount_cents) },
+            { key: 'payment_status', label: '状态', render: (r) => <Badge tone={r.payment_status === 'success' ? 'ok' : r.payment_status === 'failed' ? 'bad' : 'warn'}>{STATUS_LABEL[r.payment_status] ?? r.payment_status}</Badge> },
+            { key: 'poll_count', label: '查询次数' },
+            {
+              key: 'op', label: '操作', render: (r) => (
+                <div className="btn-row">
+                  <button className="btn small" onClick={() => poll(r.payment_no)}>按银行登记查询</button>
+                  {['processing', 'unknown'].includes(r.payment_status) && (
+                    <>
+                      <button className="btn small ok" onClick={() => poll(r.payment_no, 'success')}>查得成功</button>
+                      <button className="btn small danger" onClick={() => poll(r.payment_no, 'failed')}>查得失败</button>
+                    </>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+          rows={advances}
+        />
+      </Card>
+
+      <Card title="合作方退款确认（每笔须有真实到账，追原预拨资金来源还原）">
+        <Table
+          columns={[
+            { key: 'id', label: '#' },
+            { key: 'external_ref', label: '流水号' },
+            { key: 'amount_cents', label: '金额', render: (r) => yuan(r.amount_cents) },
+            { key: 'settles_expense_id', label: '结清费用#', render: (r) => r.settles_expense_id ?? '—' },
+            { key: 'status', label: '状态', render: (r) => <Badge tone={r.status === 'confirmed' ? 'ok' : r.status === 'failed' ? 'bad' : 'warn'}>{STATUS_LABEL[r.status] ?? r.status}</Badge> },
+            { key: 'fail_reason', label: '失败原因' },
+            { key: 'op', label: '操作', render: (r) => r.status === 'declared'
+              ? <button className="btn primary small" onClick={() => confirmReturn(r.id)}>凭到账确认</button>
+              : <span className="muted-text">已处理</span> },
+          ]}
+          rows={returns.filter((r) => r.agreement_id === selected)}
+        />
+      </Card>
+
+      {rec && (
+        <Card title="逐层对账（基本基金账 ↔ 合作方资金去向）">
+          <div className={`banner ${rec.all_balanced ? 'ok' : 'bad'}`}>
+            {rec.all_balanced ? '四层全部对上 ✓' : '存在对不上的层级，必须核账 ✗'}
+          </div>
+          <Table
+            columns={[
+              { key: 'layer', label: '层级' },
+              { key: 'detail', label: '明细' },
+              { key: 'balanced', label: '平衡', render: (r) => r.balanced ? <Badge tone="ok">是</Badge> : <Badge tone="bad">否</Badge> },
+            ]}
+            rows={rec.layers}
+          />
+          <h4 className="mt16">基金已付净额（按基金）</h4>
+          <Table
+            columns={[
+              { key: 'fund_id', label: '基金#' },
+              { key: 'net_paid_cents', label: '已付净额（扣除退回）', render: (r) => yuan(r.net_paid_cents) },
+            ]}
+            rows={rec.fund_net_by_fund}
+          />
+        </Card>
+      )}
     </div>
   )
 }

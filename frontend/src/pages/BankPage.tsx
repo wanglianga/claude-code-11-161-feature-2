@@ -17,7 +17,10 @@ export default function BankPage() {
   const { tick, refresh } = useRefresh()
   const [records, setRecords] = useState<BankRecord[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
-  const [form, setForm] = useState({ ref_no: '', amount_yuan: '100', declared_outcome: 'unknown', note: '' })
+  const [form, setForm] = useState({
+    ref_no: '', record_type: 'payment', amount_yuan: '100',
+    declared_outcome: 'unknown', note: '',
+  })
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
 
@@ -28,29 +31,41 @@ export default function BankPage() {
 
   async function save() {
     setErr(null); setMsg(null)
-    if (!form.ref_no) { setErr('请填写付款号/参考号'); return }
+    if (!form.ref_no) { setErr('请填写付款号/退款流水号'); return }
     try {
       await api.post('/api/bank/records', {
         ref_no: form.ref_no,
-        record_type: 'payment',
+        record_type: form.record_type,
         amount_cents: Math.round(parseFloat(form.amount_yuan) * 100),
         declared_outcome: form.declared_outcome,
         note: form.note,
       })
-      setMsg('虚构银行结果已登记/更正；财务须凭同一付款号查询')
+      setMsg(form.record_type === 'refund'
+        ? '退款到账已登记；财务凭该流水号确认合作方退款'
+        : '虚构银行结果已登记/更正；财务须凭同一付款号查询')
       refresh()
     } catch (e: any) { setErr(e.message) }
   }
 
   function pick(p: Payment) {
-    setForm((f) => ({ ...f, ref_no: p.payment_no, amount_yuan: String(p.amount_cents / 100) }))
+    setForm((f) => ({
+      ...f, ref_no: p.payment_no, record_type: 'payment',
+      amount_yuan: String(p.amount_cents / 100),
+    }))
   }
 
   return (
     <div className="page-grid">
-      <Card title="虚构银行操作端：登记/更正付款号的演练结果（成功 / 明确失败 / 暂未知）">
+      <Card title="虚构银行操作端：登记/更正付款结果或合作方退款到账（成功 / 明确失败 / 暂未知）">
         <div className="form-grid">
-          <Field label="付款号（与财务付款单一致，未知后仍凭此号查，不发新号）">
+          <Field label="业务类型">
+            <select value={form.record_type}
+              onChange={(e) => setForm({ ...form, record_type: e.target.value })}>
+              <option value="payment">我方付款（费用/预拨）</option>
+              <option value="refund">合作方退回到账</option>
+            </select>
+          </Field>
+          <Field label="付款号 / 退款流水号（未知后仍凭原号查，不发新号）">
             <input value={form.ref_no} onChange={(e) => setForm({ ...form, ref_no: e.target.value })} />
           </Field>
           <Field label="金额（元）">
@@ -75,6 +90,7 @@ export default function BankPage() {
         <Table
           columns={[
             { key: 'payment_no', label: '付款号' },
+            { key: 'kind', label: '类型', render: (r: any) => r.kind === 'advance' ? '合作预拨' : '费用付款' },
             { key: 'amount_cents', label: '金额', render: (r) => yuan(r.amount_cents) },
             { key: 'status', label: '财务侧状态', render: (r) => <Badge tone={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'bad' : 'warn'}>{r.status}</Badge> },
             { key: 'poll_count', label: '被查询次数' },
@@ -88,6 +104,7 @@ export default function BankPage() {
         <Table
           columns={[
             { key: 'ref_no', label: '参考号' },
+            { key: 'record_type', label: '类型', render: (r) => r.record_type === 'refund' ? '退回到账' : '付款' },
             { key: 'amount_cents', label: '金额', render: (r) => yuan(r.amount_cents) },
             { key: 'declared_outcome', label: '声明结果', render: (r) => <Badge tone={r.declared_outcome === 'success' ? 'ok' : r.declared_outcome === 'failed' ? 'bad' : 'warn'}>{r.declared_outcome}</Badge> },
             { key: 'note', label: '备注' },
